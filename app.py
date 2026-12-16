@@ -2,12 +2,15 @@ from flask import Flask, render_template, request, redirect, url_for, flash, ses
 import sqlite3
 from pathlib import Path
 from datetime import datetime
+import os
+from dotenv import load_dotenv
 
-BASE_DIR = Path(__file__).resolve().parent
-DB_PATH = BASE_DIR / "food_ordering.db"
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+DB_PATH = os.path.join(BASE_DIR, "food_ordering.db")
 
+secret_key = os.getenv("SECRET_KEY")
 app = Flask(__name__)
-app.secret_key = "classroom-demo-secret-key"  # Change this for real deployments.
+app.secret_key = secret_key   # Change this for real deployments.
 
 def get_db():
     conn = sqlite3.connect(DB_PATH)
