@@ -3,14 +3,18 @@ import sqlite3
 from pathlib import Path
 from datetime import datetime
 import os
+import secrets
 from dotenv import load_dotenv
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-DB_PATH = os.path.join(BASE_DIR, "food_ordering.db")
+load_dotenv(os.path.join(BASE_DIR, ".env"))
 
-secret_key = os.getenv("SECRET_KEY")
+# On hosts like Render the filesystem is ephemeral, so allow the database
+# location to be overridden (for example with a mounted persistent disk).
+DB_PATH = os.getenv("DATABASE_PATH") or os.path.join(BASE_DIR, "food_ordering.db")
+
 app = Flask(__name__)
-app.secret_key = secret_key   # Change this for real deployments.
+app.secret_key = os.getenv("SECRET_KEY") or secrets.token_hex(32)
 
 def get_db():
     conn = sqlite3.connect(DB_PATH)
@@ -18,6 +22,8 @@ def get_db():
     return conn
 
 def init_db():
+    # Make sure the database directory exists (needed for a custom DB path).
+    os.makedirs(os.path.dirname(os.path.abspath(DB_PATH)), exist_ok=True)
     with get_db() as db:
         db.executescript("""
         CREATE TABLE IF NOT EXISTS users (
@@ -58,24 +64,28 @@ def init_db():
             FOREIGN KEY (order_id) REFERENCES orders(id)
         );
         """)
-        count = db.execute("SELECT COUNT(*) FROM restaurants").fetchone()[0]
-        if count == 0:
-            db.executemany("INSERT INTO restaurants(name, location) VALUES (?, ?)", [
-                ("Campus Cafe", "Karunya Campus"),
-                ("Spice Garden", "Coimbatore"),
-                ("Green Bowl", "Coimbatore")
-            ])
-            db.executemany(
-                "INSERT INTO menu_items(restaurant_id, name, description, price) VALUES (?, ?, ?, ?)",
-                [
-                    (1, "Veg Sandwich", "Grilled sandwich with fresh vegetables", 70),
-                    (1, "Masala Tea", "Hot tea with Indian spices", 20),
-                    (2, "Paneer Fried Rice", "Rice tossed with paneer and vegetables", 140),
-                    (2, "Veg Noodles", "Stir-fried noodles", 110),
-                    (3, "Fruit Bowl", "Seasonal fresh fruits", 90),
-                    (3, "Sprout Salad", "Healthy sprouts and vegetables", 80)
-                ]
-            )
+        # Seeding is idempotent so it is safe to run on every startup and
+        # safe when several workers start at the same time.
+        db.executemany(
+            "INSERT OR IGNORE INTO restaurants(id, name, location) VALUES (?, ?, ?)",
+            [
+                (1, "Campus Cafe", "Karunya Campus"),
+                (2, "Spice Garden", "Coimbatore"),
+                (3, "Green Bowl", "Coimbatore")
+            ]
+        )
+        db.executemany(
+            "INSERT OR IGNORE INTO menu_items(id, restaurant_id, name, description, price) "
+            "VALUES (?, ?, ?, ?, ?)",
+            [
+                (1, 1, "Veg Sandwich", "Grilled sandwich with fresh vegetables", 70),
+                (2, 1, "Masala Tea", "Hot tea with Indian spices", 20),
+                (3, 2, "Paneer Fried Rice", "Rice tossed with paneer and vegetables", 140),
+                (4, 2, "Veg Noodles", "Stir-fried noodles", 110),
+                (5, 3, "Fruit Bowl", "Seasonal fresh fruits", 90),
+                (6, 3, "Sprout Salad", "Healthy sprouts and vegetables", 80)
+            ]
+        )
 
 @app.context_processor
 def inject_cart_count():
@@ -256,8 +266,12 @@ def logout():
 
 
 
+# Initialise the database when the module is imported, not only when run
+# directly. Production servers such as Render start the app with
+# `gunicorn app:app`, which imports the module and never runs the
+# `__main__` block below.
+init_db()
+
 if __name__ == "__main__":
-    import os
-    init_db()
     port = int(os.environ.get("PORT", 5000))
     app.run(host="0.0.0.0", debug=False, port=port)
